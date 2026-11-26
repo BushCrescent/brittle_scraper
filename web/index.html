@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Match explorer · Brittle Index</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7"/></symbol>
+    <symbol id="text" viewBox="0 0 24 24"><path d="M5 5h14M5 10h14M5 15h14M5 20h8"/></symbol>
+    <symbol id="pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M6 8v8M18 16V9a4 4 0 0 0-4-4h-2m3-3-3 3 3 3"/></symbol>
+    <symbol id="repo" viewBox="0 0 24 24"><path d="M6 3h13v17H7a3 3 0 0 1-3-3V6a3 3 0 0 1 2-3Zm-2 14a3 3 0 0 1 3-3h12M9 6h6"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="top-inner">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="31" height="31">Brittle Index</a>
+      <span class="db-file" title="Local SQLite database"><svg class="icon" aria-hidden="true"><use href="#db"/></svg>$db_name</span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>Match explorer</h1>
+      <p>Search paragraphs mentioning <strong>brittle</strong> across $scanned scanned pull requests.</p>
+      $progress
+    </div>
+    <dl class="stats" aria-label="Index totals">
+      <div class="stat"><dt><span class="tile-icon"><svg class="icon"><use href="#text"/></svg></span>Matched paragraphs</dt><dd>$paragraphs</dd></div>
+      <div class="stat"><dt><span class="tile-icon"><svg class="icon"><use href="#pr"/></svg></span>Pull requests with matches</dt><dd>$prs</dd></div>
+      <div class="stat"><dt><span class="tile-icon"><svg class="icon"><use href="#repo"/></svg></span>Repositories with matches</dt><dd>$repos</dd></div>
+    </dl>
+    <section class="panel" aria-labelledby="matches">
+      <div class="panel-title"><h2 id="matches">Matches</h2><span class="count">$count</span>$clear</div>
+      <form class="filters" method="get" action="/">
+        <label for="q">Search<span class="search-box"><svg class="icon" aria-hidden="true"><use href="#search"/></svg><input id="q" name="q" type="search" placeholder="Paragraph text or #PR" value="$q"></span></label>
+        <label for="repo">Repository<span class="select-box"><select id="repo" name="repo"><option value="">All repositories</option>$repo_options</select></span></label>
+        <label for="source">Source<span class="select-box"><select id="source" name="source"><option value="">All sources</option>$source_options</select></span></label>
+        <label for="grade">Usage grade<span class="select-box"><select id="grade" name="grade"><option value="">All grades</option>$grade_options</select></span></label>
+        <button type="submit">Apply filters</button>
+      </form>
+      <table>
+        <caption class="sr-only">Matching paragraphs with links to the repository, pull request, and source</caption>
+        <thead><tr><th scope="col">Matching paragraph</th><th scope="col">Repository</th><th scope="col">Pull request</th><th scope="col">Source</th></tr></thead>
+        <tbody>$rows</tbody>
+      </table>
+      <footer class="table-footer"><span>$showing</span><nav aria-label="Result pages">$previous$following</nav></footer>
+    </section>
+  </main>
+</body>
+</html>
