@@ -80,6 +80,94 @@ Stop-Process -Id (Read-Host 'Enter the Ollama server ProcessId')
 
 ## Search a repository for brittle first
 
+### Present or reproduce a review
+
+Open `data/reports/test-case-index.html` to filter saved passages. Select
+**Python workflow and model prompts** to see the instructions. Select a row's
+explanation to see the byline, highlighted source lines, location, reviewed
+code and exact subject request.
+
+**Subject** records what the word describes (Test, Production, Both, Unclear
+or Unrelated). **Test verdict** checks whether the code supports a dependency
+on a production detail. An order-dependent test can have subject Test while
+falling outside the study definition. **Review disagreements** finds positive
+test verdicts with a Production or Unrelated subject. **Text captured** lets
+you inspect search excerpts separately from Markdown, files and rendered text.
+
+The Python scripts call local Ollama at `127.0.0.1:11434/api/generate`.
+The prompts live in `classify_subjects.py` and `case_prompts.py`. To print
+the subject prompt and build a portable ZIP from SQLite, run these commands
+from the project directory. Both work with Ollama stopped.
+
+```powershell
+.\data\web-venv\Scripts\python.exe classify_subjects.py --prompt
+.\data\web-venv\Scripts\python.exe export_reviews.py
+```
+
+Share `data/reports/brittle-research.zip`. Extract the whole archive and open
+`test-case-index.html`. From the extracted directory, inspect the request
+for Flink PR #4376, case `3:15` in this dataset. Replace `python` with
+`python3` on macOS.
+
+```powershell
+python python/classify_subjects.py --input data/results.json --case 3:15 --show-request
+```
+
+With Ollama serving `qwen3:8b`, replay the subject classification and the
+initial test-dependency question. The second output precedes quote validation
+and the conditional evidence audit. Older verdicts retain the initial grade
+cache and rubric, but lack per-attempt transcripts.
+
+```powershell
+python python/classify_subjects.py --input data/results.json --case 3:15
+python python/classify_subjects.py --input data/results.json --case 3:15 --verdict
+```
+
+The archive pairs `data/results.json` (one record per passage) with
+`data/occurrences.json` (one record per keyword). In SQLite, inspect the same
+locations with the `case_occurrences` view.
+
+```sql
+SELECT repo, source_url, author, original_author, text_basis, line_number,
+       column_number, line_text, file_path, reviewed_line, subject, verdict
+FROM case_occurrences
+WHERE run_id = 3 AND entry_number = 15;
+```
+
+Lines and character columns start at 1. Tabs count as one character.
+`line_number` refers to the captured comment, title, message or file.
+`reviewed_line` refers to the diff and can be missing on outdated reviews.
+Unverified excerpts have a position within the excerpt and a null source
+line. Missing bylines stay null. Git blame identifies the last author of a
+source line. An imported issue may have an original author and a GitHub
+importer account. Automated bylines are labeled where identifiable.
+
+### Update saved research data
+
+New `review_cases.py` runs capture sources and both judgments. To revisit
+older results, use these commands from the project directory. The first
+refreshes bylines and positions from public GitHub pages. The second uses
+local Qwen to classify the subject of each saved passage, reusing identical
+requests. Either command accepts `--repo apache/flink` to narrow its scope.
+Export again after making changes.
+
+```powershell
+.\data\web-venv\Scripts\python.exe refresh_sources.py
+.\data\web-venv\Scripts\python.exe classify_subjects.py
+.\data\web-venv\Scripts\python.exe export_reviews.py
+```
+
+For unresolved PR excerpts, the optional Scrapling pass uses installed Chrome
+to render the public conversation and open available pagination controls.
+It accepts only a unique phrase match around the keyword. GitHub can omit
+the underlying thread. This path uses web pages and blocks REST and GraphQL
+traffic. With `uv` installed, run the following from the project directory.
+
+```powershell
+uv run --no-project --with "scrapling[fetchers]==0.4.15" --with pygments python refresh_sources.py --scrapling
+.\data\web-venv\Scripts\python.exe export_reviews.py
+```
+
 ### Review brittle test cases across five categories
 
 Start [local Ollama](#start-ollama-and-the-scraper), then run:
@@ -119,7 +207,7 @@ quote that the collector can find in the supplied code.
 
 Open the standalone HTML report printed at the end under `data/reports`.
 Open `data/reports/test-case-index.html` to filter mentions across completed
-repositories by repository, source category, or verdict.
+repositories by repository, source category, subject, test verdict, or captured text type.
 It groups the findings by verdict and includes source links, matching text,
 code and coverage notes. Inline-review excerpts show the reviewed lines.
 For unanchored remarks, the collector looks for quoted code, linked changes

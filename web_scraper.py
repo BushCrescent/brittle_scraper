@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from database import DEFAULT_DB, GRADING_MODEL, initialize, open_database
 from github_web import PublicPages, SITE, latest_numbers, read_pull_request
 from grade import grade_pending, local_chat
+from provenance import for_paragraph
 from scraper import TARGET, TERM, paragraphs
 
 
@@ -113,9 +114,15 @@ def open_run(db, repo, limit, new_run):
     return run_id
 
 
-def save_page(db, run_id, repo, target, sources, matches, issues, *, search_hits=None):
+def save_page(db, run_id, repo, target, sources, matches, issues, *, search_hits=None, metadata=None):
     pr_url = target["pr_url"]
     status = "partial" if issues else "complete"
+    provenance = {}
+    for kind, url, ordinal, text in matches:
+        info = (metadata or {}).get((kind, url), {"basis": "Saved paragraph"})
+        provenance[kind, url, ordinal] = json.dumps(
+            for_paragraph(sources.get((kind, url), ""), ordinal, text, kind, info)
+        )
     with db:
         if search_hits is not None:
             # Another worker may have committed this frozen candidate while we read GitHub.
@@ -133,16 +140,17 @@ def save_page(db, run_id, repo, target, sources, matches, issues, *, search_hits
             db.execute("DELETE FROM brittle_matches WHERE pr_url=?", (pr_url,))
         db.executemany(
             """INSERT INTO brittle_matches
-               (repo_url,pr_url,source_url,source_node_id,source_kind,paragraph_number,paragraph_text)
-               VALUES (?,?,?,?,?,?,?)""",
-            ((SITE + repo, pr_url, url, "web:" + url, kind, ordinal, text)
+               (repo_url,pr_url,source_url,source_node_id,source_kind,paragraph_number,paragraph_text,provenance)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            ((SITE + repo, pr_url, url, "web:" + url, kind, ordinal, text, provenance[kind, url, ordinal])
              for kind, url, ordinal, text in matches),
         )
         if search_hits is not None:
             db.executemany("""INSERT INTO web_search_hits
                (run_id,number,source_kind,source_url,paragraph_number,paragraph_text,
-                pr_title,before_text,after_text,file_label,diff_url,diff_excerpt)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", search_hits)
+                pr_title,before_text,after_text,file_label,diff_url,diff_excerpt,provenance)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               ((*hit, provenance[hit[2:5]]) for hit in search_hits))
         else:
             db.execute("UPDATE web_targets SET status=?, detail=? WHERE run_id=? AND number=?",
                        (status, "\n".join(issues), run_id, target["number"]))
@@ -167,7 +175,8 @@ def run(db, repo, limit, new_run):
         number = target["number"]
         conversation = request_read(repo, number)
         try:
-            sources, issues = read_pull_request(web, repo, number)
+            metadata = {}
+            sources, issues = read_pull_request(web, repo, number, metadata=metadata)
             matches = extract(conversation, sources)
         except HTTPError as exc:
             if exc.code not in (404, 410):
@@ -176,7 +185,7 @@ def run(db, repo, limit, new_run):
         except ValueError as exc:
             status, detail = "error", str(exc)
         else:
-            status = save_page(db, run_id, repo, target, sources, matches, issues)
+            status = save_page(db, run_id, repo, target, sources, matches, issues, metadata=metadata)
             print(f"{target['pr_url']}  {status}, {len(matches)} matching paragraphs", flush=True)
             if issues:
                 print(f"#{number}: {'; '.join(issues)}", file=sys.stderr, flush=True)

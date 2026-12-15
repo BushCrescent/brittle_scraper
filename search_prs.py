@@ -49,9 +49,9 @@ def collect(db, web, repo, run_id, *, only_number=None):
     consecutive_errors = 0
     for target in targets:
         url, number = target["pr_url"], target["number"]
-        context = {}
+        context, metadata = {}, {}
         try:
-            sources, issues = read_pull_request(web, repo, number, context)
+            sources, issues = read_pull_request(web, repo, number, context, metadata)
         except HTTPError as exc:
             if exc.code not in (404, 410):
                 raise
@@ -74,7 +74,8 @@ def collect(db, web, repo, run_id, *, only_number=None):
                     match = (kind, source, ordinal, paragraph)
                     matches.append(match)
                     hits.append((run_id, number, *match, title, before, after, *diff))
-            status = save_page(db, run_id, repo, target, sources, matches, issues, search_hits=hits)
+            status = save_page(db, run_id, repo, target, sources, matches, issues,
+                               search_hits=hits, metadata=metadata)
             print(f"{url}  {status}, {len(hits)} verified paragraphs", flush=True)
             consecutive_errors = 0
             continue

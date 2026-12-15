@@ -19,10 +19,10 @@ from urllib.request import Request, urlopen
 
 from database import DEFAULT_DB, initialize, open_database
 from grade import grade_pending
+from provenance import locate, paragraph_locations
 
 
 TERM = re.compile(r"\bbrittle\b", re.IGNORECASE)
-BLANK_LINE = re.compile(r"(?:\r?\n[ \t]*)+\r?\n")
 TARGET = re.compile(r"([\w.-]+/[\w.-]+)(?:#([1-9]\d*))?", re.ASCII)
 API = "https://api.github.com"
 
@@ -97,13 +97,8 @@ class GitHub:
 
 
 def paragraphs(body):
-    position = 0
-    for block in BLANK_LINE.split(body or ""):
-        # Remove only surrounding newline characters. Preserve Markdown and indentation.
-        paragraph = block.strip("\r\n")
-        if paragraph.strip():
-            position += 1
-            yield position, paragraph
+    for number, text, _ in paragraph_locations(body or ""):
+        yield number, text
 
 
 def matching_paragraphs(body):
@@ -135,9 +130,17 @@ def scan_pr(db, api, pr, refresh):
     repo_url = pr["base"]["repo"]["html_url"]
     rows = {}
     for kind, source, body in sources(api, pr):
-        for number, paragraph in matching_paragraphs(body):
+        for number, paragraph, first in paragraph_locations(body or ""):
+            if not TERM.search(paragraph):
+                continue
             key = source["node_id"], kind, number
-            rows[key] = (repo_url, url, source["html_url"], *key, paragraph)
+            provenance = locate(
+                paragraph, source_kind=kind, basis="Title" if kind == "pr_title" else "Markdown",
+                author=(source.get("user") or {}).get("login"), paragraph_number=number,
+                start_line=first, file_path=source.get("path"),
+                reviewed_line=source.get("line") or source.get("original_line"), review_side=source.get("side"),
+            )
+            rows[key] = (repo_url, url, source["html_url"], *key, paragraph, json.dumps(provenance))
     # Network failures leave the last complete snapshot intact. Re-fetching also
     # removes matches from edited or deleted sources for this PR.
     with db:
@@ -150,8 +153,8 @@ def scan_pr(db, api, pr, refresh):
             db.execute("DELETE FROM brittle_matches WHERE pr_url = ?", (old["pr_url"],))
         db.executemany(
             """INSERT INTO brittle_matches
-               (repo_url, pr_url, source_url, source_node_id, source_kind, paragraph_number, paragraph_text)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (repo_url, pr_url, source_url, source_node_id, source_kind, paragraph_number, paragraph_text, provenance)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             rows.values(),
         )
         db.execute(

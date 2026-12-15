@@ -158,15 +158,56 @@ def source_anchor(element):
     return None
 
 
-def read_sources(doc, pr_url):
+def comment_author(container):
+    """Only use the byline of this comment, never a nested reply or a mention."""
+    for author in container.xpath('.//a[contains(concat(" ", normalize-space(@class), " "), " author ")]'):
+        if source_anchor(author) != source_anchor(container):
+            continue
+        href = author.get("href", "")
+        if re.fullmatch(r"/[\w-]+", href):
+            return href[1:]
+        if re.fullmatch(r"/apps/[\w-]+", href):
+            return href.split("/")[-1] + "[bot]"
+    return None
+
+
+def review_file_link(thread, pr_url):
+    links = thread.xpath('.//a[contains(@href,"#diff-")]')
+    if links:
+        link = urljoin(pr_url, links[0].get("href"))
+        if re.fullmatch(re.escape(pr_url) + r"/files(?:/[a-fA-F0-9]+(?:\.\.[a-fA-F0-9]+)?)?"
+                        r"#diff-[a-fA-F0-9]+(?:[LR][0-9]+)?", link):
+            return links[0].get("title") or links[0].text_content().strip(), link
+    return None, None
+
+
+def read_sources(doc, pr_url, metadata=None):
     found = {}
+    markdown = set()
+    embedded_authors = {}
     issues = []
+    for script in doc.xpath('//script[@data-target="react-partial.embeddedData"]'):
+        try:
+            props = json.loads(script.text or "{}").get("props", {})
+        except ValueError:
+            continue
+        if not isinstance(props, dict) or props.get("anchorPrefix") != "discussion_r":
+            continue
+        comment = props.get("comment") or {}
+        key = source_anchor(script)
+        if not key or comment.get("url") != f"{pr_url}#{key[1]}" or not comment.get("body"):
+            continue
+        found[key] = comment["body"]
+        markdown.add(key)
+        embedded_authors[key] = ((comment.get("author") or {}).get("login"),
+                                 bool(comment.get("automatedComment")))
     for copy in doc.xpath('//clipboard-copy[@value and ('
                           '@data-dd-action-name="comment.copy_markdown" or '
                           '@data-dd-action-name="pr.description.copy_markdown")]'):
         key = source_anchor(copy)
         if key:
             found[key] = copy.get("value")
+            markdown.add(key)
         else:
             issues.append("unidentified Markdown source")
     for body in doc.xpath('//*[contains(concat(" ",normalize-space(@class)," ")," js-comment-body ")]'):
@@ -180,6 +221,30 @@ def read_sources(doc, pr_url):
                 issues.append("unidentified discussion body")
     sources = {(kind, pr_url if kind == "pr_body" else f"{pr_url}#{anchor}"): text
                for (kind, anchor), text in found.items()}
+    if metadata is not None:
+        for node in doc.xpath('//*[@id]'):
+            anchor = node.get("id")
+            match = ANCHOR.fullmatch(anchor)
+            if not match:
+                continue
+            kind = KINDS[match[1]]
+            if (kind, anchor) not in found:
+                continue
+            url = pr_url if kind == "pr_body" else f"{pr_url}#{anchor}"
+            info = {"author": comment_author(node),
+                    "basis": "Markdown" if (kind, anchor) in markdown else "Rendered text"}
+            if (kind, anchor) in embedded_authors:
+                info["author"], info["automated"] = embedded_authors[kind, anchor]
+            if kind == "inline_comment":
+                thread = node.xpath("ancestor::review-thread-collapsible[1]")
+                if thread:
+                    numbers = thread[0].xpath('.//td[@data-line-number and @data-line-number!=""]')
+                    if numbers and numbers[-1].get("data-line-number").isdigit():
+                        cell = numbers[-1]
+                        info["reviewed_line"] = int(cell.get("data-line-number"))
+                        info["review_side"] = "LEFT" if "deletion" in cell.get("class", "") else "RIGHT"
+                    info["file_path"], info["review_url"] = review_file_link(thread[0], pr_url)
+            metadata[kind, url] = info
     return sources, issues
 
 
@@ -209,14 +274,9 @@ def discussion_links(doc, pr_url):
 
 def read_thread_context(doc, pr_url, context):
     for thread in doc.xpath('//review-thread-collapsible'):
-        file_link = thread.xpath('.//a[contains(@href,"#diff-")][1]')
-        if not file_link:
+        path, link = review_file_link(thread, pr_url)
+        if not link:
             continue
-        link = urljoin(pr_url, file_link[0].get("href"))
-        if not re.fullmatch(re.escape(pr_url) + r"/files(?:/[a-fA-F0-9]+(?:\.\.[a-fA-F0-9]+)?)?"
-                            r"#diff-[a-fA-F0-9]+(?:[LR][0-9]+)?", link):
-            continue
-        path = file_link[0].text_content().strip()
         lines = []
         for cell in thread.xpath('.//td[contains(concat(" ",normalize-space(@class)," ")," blob-code ")]'):
             css = cell.get("class", "").split()
@@ -230,7 +290,7 @@ def read_thread_context(doc, pr_url, context):
                 context[f"{pr_url}#{anchor}"] = (path, link, snippet)
 
 
-def read_pull_request(web, repo, number, context=None):
+def read_pull_request(web, repo, number, context=None, metadata=None):
     pr_url = f"{SITE}{repo}/pull/{number}"
     try:
         doc = html.fromstring(web.fetch(pr_url))
@@ -243,10 +303,16 @@ def read_pull_request(web, repo, number, context=None):
             raise ValueError("PR identity mismatch")
     except (IndexError, KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"Could not verify public PR metadata on {pr_url}") from exc
-    sources, issues = read_sources(doc, pr_url)
+    sources, issues = read_sources(doc, pr_url, metadata)
     if context is not None:
         read_thread_context(doc, pr_url, context)
     sources["pr_title", pr_url] = pr["title"]
+    if metadata is not None:
+        owner = (pr.get("author") or {}).get("login")
+        metadata["pr_title", pr_url] = {"basis": "Title", "author": owner}
+        body = metadata.get(("pr_body", pr_url))
+        if body and not body["author"]:
+            body["author"] = owner
     if not doc.xpath('//*[contains(concat(" ", normalize-space(@class), " "), " js-pull-discussion-timeline ")]'):
         raise ValueError("GitHub did not return its discussion timeline")
     pending = discussion_links(doc, pr_url)
@@ -275,7 +341,7 @@ def read_pull_request(web, repo, number, context=None):
         if fragment.xpath('.//script[@data-target="react-app.embeddedData"]') or not len(fragment):
             issues.append(f"expected discussion fragment at {url}")
             continue
-        extra, warnings = read_sources(fragment, pr_url)
+        extra, warnings = read_sources(fragment, pr_url, metadata)
         if context is not None:
             read_thread_context(fragment, pr_url, context)
         sources.update(extra)

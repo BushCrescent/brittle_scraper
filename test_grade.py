@@ -21,7 +21,8 @@ class GradeTests(unittest.TestCase):
     def match(self, node, paragraph):
         with self.db:
             self.db.execute(
-                "INSERT INTO brittle_matches VALUES (?, ?, ?, ?, 'pr_body', 1, ?)",
+                "INSERT INTO brittle_matches (repo_url,pr_url,source_url,source_node_id,source_kind,"
+                "paragraph_number,paragraph_text) VALUES (?, ?, ?, ?, 'pr_body', 1, ?)",
                 (self.repo, self.url, self.url, node, paragraph),
             )
 

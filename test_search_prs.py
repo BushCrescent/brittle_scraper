@@ -56,14 +56,19 @@ class SearchTests(unittest.TestCase):
             '<script data-target="react-app.embeddedData">{"payload":{"pullRequestsLayoutRoute":'
             '{"pullRequest":{"title":"Refactor","number":42}}}}</script><div class="js-pull-discussion-timeline">'
             '<review-thread-collapsible><a href="/example/project/pull/42/files/aa..bb#diff-abc">Test.java</a>'
-            '<table><tr><td class="blob-code blob-code-addition">expectMessage()</td></tr></table>'
-            '<div id="discussion_r7"><clipboard-copy data-dd-action-name="comment.copy_markdown" '
+            '<table><tr><td data-line-number="111"></td><td class="blob-code blob-code-addition">expectMessage()</td></tr></table>'
+            '<div id="discussion_r7"><a class="author" href="/reviewer">reviewer</a>'
+            '<clipboard-copy data-dd-action-name="comment.copy_markdown" '
             'value="Some context.&#10;&#10;This is brittle &lt;here&gt;."></clipboard-copy></div>'
             '</review-thread-collapsible></div>',
         ]
         run_id = open_search(db, web, REPO, 10, False)
         self.assertIsNone(current_run(db, REPO, 10))
         collect(db, web, REPO, run_id)
+        info = json.loads(db.execute("SELECT provenance FROM web_search_hits").fetchone()[0])
+        self.assertEqual((info["author"], info["file_path"], info["reviewed_line"]), ("reviewer", "Test.java", 111))
+        self.assertEqual(info["occurrences"][0]["line_number"], 3)
+        self.assertEqual(json.loads(db.execute("SELECT provenance FROM brittle_matches").fetchone()[0]), info)
         with patch("search_prs.grade_paragraph", return_value=Grade("test", "Depends on message text.")) as model:
             interpret(db, run_id)
             self.assertEqual(open_search(db, web, REPO, 10, False), run_id)

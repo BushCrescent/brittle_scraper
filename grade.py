@@ -128,9 +128,18 @@ def ask_qwen(passage, correction=None, *, context=None):
 
 def local_chat(request):
     """Send a grading, extraction, or tool-call request to the loopback model."""
+    return ollama_request("/api/chat", request)["message"]
+
+
+def local_generate(request):
+    """Run a single Python-supplied prompt through Ollama's generation endpoint."""
+    return ollama_request("/api/generate", request)["response"]
+
+
+def ollama_request(endpoint, request):
     try:
         with closing(HTTPConnection("127.0.0.1", 11434, timeout=180)) as client:
-            client.request("POST", "/api/chat", json.dumps(request), {"Content-Type": "application/json"})
+            client.request("POST", endpoint, json.dumps(request), {"Content-Type": "application/json"})
             response = client.getresponse()
             raw = response.read()
     except (OSError, HTTPException) as exc:
@@ -142,7 +151,7 @@ def local_chat(request):
     envelope = json.loads(raw)
     if envelope.get("done") is not True or envelope.get("done_reason") == "length":
         raise ValueError("incomplete model response")
-    return envelope["message"]
+    return envelope
 
 
 def grade_paragraph(text, *, context=None):
